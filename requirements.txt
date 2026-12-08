@@ -1,0 +1,4 @@
+Flask>=3.0,<4
+waitress>=3.0,<4
+dnslib>=0.9.25,<1
+dnspython>=2.6,<3
