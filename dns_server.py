@@ -1,5 +1,5 @@
 import socket
-import threading
+import time
 from dnslib import A, QTYPE, RR, DNSRecord
 from dnslib.server import BaseResolver, DNSServer
 from config import DNS_HOST, DNS_PORT, DNS_UPSTREAMS, SERVER_IP
@@ -50,8 +50,8 @@ def serve_dns():
     tcp.start_thread()
     print(f"DNS listening on {DNS_HOST}:{DNS_PORT} (UDP/TCP)", flush=True)
     try:
-        while udp.isAlive() and tcp.isAlive():
-            threading.Event().wait(1)
+        while True:
+            time.sleep(1)
     finally:
         udp.stop()
         tcp.stop()
