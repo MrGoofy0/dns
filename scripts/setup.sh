@@ -2,7 +2,7 @@
 set -e
 cd "$(dirname "$0")/.."
 pkg update -y
-pkg install -y python nginx openssl
+pkg install -y python nginx openssl openssl-tool
 command -v openssl >/dev/null 2>&1 || { echo "ERROR: OpenSSL installation failed."; exit 1; }
 python -m pip --version
 python -m pip install -r requirements.txt
