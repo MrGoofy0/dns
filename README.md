@@ -13,7 +13,7 @@ DNS overrides answer custom A records; unmatched requests forward to Cloudflare 
 ## Features
 
 - Dashboard protected by an IP/CIDR allowlist (no password login)
-- Add, enable/disable and delete domain rules
+- Add, enable/disable and delete domain rules\n- Bulk import up to 500 domain rules from CSV, with per-row validation and duplicate detection
 - Multiple domains can point to one local IP
 - Per-domain internal web port and generated Nginx virtual hosts
 - SQLite storage, query log and CSV export
@@ -66,7 +66,7 @@ bash scripts/stop.sh
 
 Manual mode only; no automatic startup is configured.
 
-## Multiple domains and Nginx
+## Bulk domain import\n\nOpen the dashboard and use **Bulk Domain Import**. Download the CSV template, fill it in, then upload it. Required columns are `domain` and `redirect_ip`; optional columns are `target_port` (defaults to `8080`) and `enabled` (`true`/`false`, defaults to `true`). Each row is validated independently. Invalid rows, duplicate rows in the file, and domains already in the database are skipped and listed in the import report. The upload is limited to 1 MB and 500 data rows. Import updates the generated Nginx configuration; validate and reload Nginx manually after import.\n\n## Multiple domains and Nginx
 
 Add `alpha.home.arpa` and `beta.home.arpa` in the dashboard. Set Redirect IP to `192.168.15.62`; set each internal app port (e.g. 5001 and 5002). The dashboard writes `proxy/generated.conf`. Validate and reload Nginx after rule changes:
 
