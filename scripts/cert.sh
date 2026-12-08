@@ -6,7 +6,8 @@ cd "$(dirname "$0")/.."
 if ! command -v openssl >/dev/null 2>&1; then
   echo "OpenSSL not found. Installing it with Termux pkg..."
   if command -v pkg >/dev/null 2>&1; then
-    pkg install -y openssl
+    pkg update -y
+    pkg install -y openssl openssl-tool
   else
     echo "ERROR: OpenSSL is missing and Termux pkg is unavailable. Install OpenSSL, then run this script again." >&2
     exit 1
