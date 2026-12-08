@@ -3,7 +3,7 @@ set -e
 cd "$(dirname "$0")/.."
 pkg update -y
 pkg install -y python nginx openssl
-python -m pip install --upgrade pip
+python -m pip --version
 python -m pip install -r requirements.txt
 [ -f .env ] || cp .env.example .env
 mkdir -p data logs run certs
