@@ -1,1 +1,63 @@
-<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Custom DNS Control Center</title><link rel='stylesheet' href='/static/style.css'></head><body><main><header><div><small>NETWORK CONTROL</small><h1>Custom DNS Control Center</h1><p>Local DNS rules and reverse-proxy targets</p></div><b>MANUAL MODE</b></header><section class='stats'><article><small>Enabled domains</small><strong>{{stats.domains}}</strong></article><article><small>DNS queries</small><strong>{{stats.queries}}</strong></article><article><small>Observed client IPs</small><strong>{{stats.clients}}</strong></article><article><small>Server IP</small><strong class='ip'>{{server_ip}}</strong></article></section>{% for cat,msg in get_flashed_messages(with_categories=true) %}<p class='notice {{cat}}'>{{msg}}</p>{% endfor %}<section><h2>Add domain</h2><form method='post' action='/domains'><label>Domain<input name='domain' placeholder='{{default_domain}}' required></label><label>DNS redirect IP<input name='redirect_ip' value='{{server_ip}}' required></label><label>Internal website port<input name='target_port' type='number' min='1' max='65535' value='8080' required></label><button>Save rule</button></form></section><section><h2>Bulk Domain Import</h2><p class='hint'>Import multiple domain rules from a CSV file. Maximum 500 rows and 1 MB per file. Existing or repeated domains are skipped.</p><p><a href='/domains/template.csv'>Download CSV template</a></p><form method='post' action='/domains/import' enctype='multipart/form-data'><label>CSV file<input type='file' name='file' accept='.csv,text/csv' required></label><button>Import domains</button></form><p class='hint'>Required columns: domain, redirect_ip. Optional: target_port (default 8080), enabled (true/false).</p>{% if import_results is not none %}<h3>Import report</h3><div class='scroll'><table><tr><th>CSV line</th><th>Domain</th><th>Result</th></tr>{% for item in import_results %}<tr><td>{{item.line}}</td><td>{{item.domain}}</td><td>{{item.status}}</td></tr>{% endfor %}</table></div>{% endif %}</section><section><h2>Domain rules</h2><div class='scroll'><table><tr><th>Domain</th><th>Redirect IP</th><th>Target port</th><th>Status</th><th>Action</th></tr>{% for d in domains %}<tr><td>{{d.domain}}</td><td>{{d.redirect_ip}}</td><td>{{d.target_port}}</td><td>{{'Enabled' if d.enabled else 'Disabled'}}</td><td class='actions'><form method='post' action='/domains/{{d.id}}/toggle'><button class='secondary'>Toggle</button></form><form method='post' action='/domains/{{d.id}}/delete'><button class='danger'>Delete</button></form></td></tr>{% else %}<tr><td colspan='5'>No rules yet</td></tr>{% endfor %}</table></div><p class='hint'>After changes, validate and reload Nginx manually.</p></section><section><h2>Recent DNS queries</h2><a href='/export.csv'>Export CSV</a><div class='scroll'><table><tr><th>Time</th><th>Client</th><th>Domain</th><th>Type</th><th>Source</th><th>Response</th></tr>{% for q in queries %}<tr><td>{{q.created_at}}</td><td>{{q.client_ip}}</td><td>{{q.domain}}</td><td>{{q.qtype}}</td><td>{{q.source}}</td><td>{{q.response}}</td></tr>{% else %}<tr><td colspan='6'>No queries logged</td></tr>{% endfor %}</table></div><p class='hint'>DNS logs are not full browser history.</p></section><footer>Dashboard :8080 · DNS test :5353 · Nginx :8081 / :8443</footer></main></body></html>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Custom DNS Control Center</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<header class="top">
+  <div><span class="eyebrow">NETWORK CONTROL</span><h1>Custom DNS</h1><p>Manage local domains and HTTP routing</p></div>
+  <span class="status"><i></i> Services dashboard</span>
+</header>
+<main>
+  <section class="stats">
+    <article><small>ACTIVE DOMAINS</small><strong>{{ stats.domains }}</strong></article>
+    <article><small>DNS QUERIES LOGGED</small><strong>{{ stats.queries }}</strong></article>
+    <article><small>CLIENT DEVICES SEEN</small><strong>{{ stats.clients }}</strong></article>
+  </section>
+
+  {% with messages = get_flashed_messages(with_categories=true) %}
+    {% if messages %}{% for category, message in messages %}<div class="notice {{ category }}">{{ message }}</div>{% endfor %}{% endif %}
+  {% endwith %}
+
+  <section class="panel">
+    <div class="section-head"><div><h2>Add domain rule</h2><p>DNS points the domain to this server; HTTP proxy sends it to your app.</p></div></div>
+    <form class="rule-form" method="post" action="{{ url_for('add_domain') }}">
+      <label>Domain<input name="domain" placeholder="test.home.arpa" required></label>
+      <label>Backend IP<input name="target_ip" placeholder="127.0.0.1" required></label>
+      <label>Backend port<input name="target_port" type="number" min="1" max="65535" value="8000" required></label>
+      <button type="submit">Add domain</button>
+    </form>
+    <div class="hint">Example: test.home.arpa → 127.0.0.1:8000. Open it as <b>http://test.home.arpa</b> without adding :8000.</div>
+  </section>
+
+  <section class="panel">
+    <div class="section-head"><div><h2>Bulk domain import</h2><p>Import multiple domain rules from a CSV file.</p></div><a class="link" href="{{ url_for('csv_template') }}">Download CSV template</a></div>
+    <form class="import-form" method="post" action="{{ url_for('import_csv') }}" enctype="multipart/form-data">
+      <input type="file" name="file" accept=".csv,text/csv" required><button type="submit">Import CSV</button>
+    </form>
+  </section>
+
+  <section class="panel">
+    <div class="section-head"><div><h2>Domain rules</h2><p>Enable or disable DNS and HTTP routing per domain.</p></div><span class="count">{{ domains|length }} total</span></div>
+    {% if domains %}
+    <div class="table-wrap"><table><thead><tr><th>Domain</th><th>Backend</th><th>Status</th><th>Actions</th></tr></thead><tbody>
+      {% for d in domains %}
+      <tr><td><b>{{ d.domain }}</b><small>http://{{ d.domain }}</small></td><td>{{ d.target_ip }}:{{ d.target_port }}</td><td><span class="pill {{ 'on' if d.enabled else 'off' }}">{{ 'Enabled' if d.enabled else 'Disabled' }}</span></td>
+      <td class="actions"><form method="post" action="{{ url_for('change_status', row_id=d.id) }}"><button class="secondary" type="submit">{{ 'Disable' if d.enabled else 'Enable' }}</button></form><form method="post" action="{{ url_for('remove_domain', row_id=d.id) }}" onsubmit="return confirm('Delete this domain rule?')"><button class="danger" type="submit">Delete</button></form></td></tr>
+      {% endfor %}
+    </tbody></table></div>
+    {% else %}<p class="empty">No domain rules yet. Add your first domain above.</p>{% endif %}
+  </section>
+
+  <section class="panel">
+    <div class="section-head"><div><h2>Recent DNS queries</h2><p>Queries received by this DNS server.</p></div></div>
+    {% if logs %}<div class="table-wrap"><table><thead><tr><th>Time (UTC)</th><th>Client IP</th><th>Domain</th><th>Type</th><th>Result</th></tr></thead><tbody>
+      {% for q in logs %}<tr><td>{{ q.created_at }}</td><td>{{ q.client_ip }}</td><td>{{ q.domain }}</td><td>{{ q.qtype }}</td><td>{{ q.result }}</td></tr>{% endfor %}
+    </tbody></table></div>{% else %}<p class="empty">No DNS queries logged yet.</p>{% endif %}
+  </section>
+  <p class="footnote">No SSL is configured. This service uses plain HTTP. Keep the admin dashboard and DNS service on a trusted private network.</p>
+</main>
+</body></html>

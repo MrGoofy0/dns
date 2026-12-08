@@ -1,80 +1,123 @@
-import ipaddress,sqlite3
-from datetime import datetime,timezone
-from config import DB_PATH,ADMIN_ALLOWED_IPS,NGINX_GENERATED
+import ipaddress
+import sqlite3
+from datetime import datetime, timezone
+from config import DB_PATH
 
-def dbopen():
- c=sqlite3.connect(DB_PATH,timeout=10); c.row_factory=sqlite3.Row; return c
+def connect():
+    db = sqlite3.connect(DB_PATH, timeout=15)
+    db.row_factory = sqlite3.Row
+    return db
+
 def now():
- return datetime.now(timezone.utc).isoformat(timespec='seconds')
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
 def init_db():
- with dbopen() as c:
-  c.executescript('CREATE TABLE IF NOT EXISTS domains(id INTEGER PRIMARY KEY,domain TEXT UNIQUE COLLATE NOCASE,redirect_ip TEXT,target_port INTEGER DEFAULT 8080,enabled INTEGER DEFAULT 1,created_at TEXT); CREATE TABLE IF NOT EXISTS queries(id INTEGER PRIMARY KEY,client_ip TEXT,domain TEXT,qtype TEXT,source TEXT,response TEXT,created_at TEXT);')
-def valid_domain(s):
- s=s.strip().rstrip('.').lower()
- if not s or len(s)>253 or '/' in s or ' ' in s: return False
- return all(1<=len(x)<=63 and x[0]!='-' and x[-1]!='-' and all(ch.isascii() and (ch.isalnum() or ch=='-') for ch in x) for x in s.split('.'))
-def allowed_client(ip):
- try:
-  a=ipaddress.ip_address(ip); return any(a in ipaddress.ip_network(x,strict=False) for x in ADMIN_ALLOWED_IPS)
- except ValueError: return False
-def domains():
- with dbopen() as c: return [dict(x) for x in c.execute('SELECT * FROM domains ORDER BY domain')]
-def generate_nginx():
- out=['# Auto-generated; edit domain rules in dashboard.']
- for d in domains():
-  if not d['enabled']: continue
-  host=d['domain']; port=int(d['target_port'])
-  for listen,ssl in [('8081',False),('8443',True)]:
-   out += ['server {',f' listen {listen};',f' server_name {host};']
-   if ssl: out += [' ssl_certificate certs/server.crt;',' ssl_certificate_key certs/server.key;',' ssl_protocols TLSv1.2 TLSv1.3;']
-   out += [' location / {',f'  proxy_pass http://127.0.0.1:{port};','  proxy_set_header Host $host;','  proxy_set_header X-Real-IP $remote_addr;','  proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;','  proxy_set_header X-Forwarded-Proto $scheme;',' }','}']
- NGINX_GENERATED.write_text('\\n'.join(out)+'\\n',encoding='utf-8')
-def save_domain(domain,ip,port=8080,enabled=True,row_id=None):
- domain=domain.strip().rstrip('.').lower(); ipaddress.IPv4Address(ip)
- if not valid_domain(domain): raise ValueError('Invalid domain name (ASCII hostname required)')
- port=int(port)
- if not 1<=port<=65535: raise ValueError('Invalid target port')
- with dbopen() as c:
-  if row_id: c.execute('UPDATE domains SET domain=?,redirect_ip=?,target_port=?,enabled=? WHERE id=?',(domain,ip,port,int(enabled),row_id))
-  else: c.execute('INSERT INTO domains(domain,redirect_ip,target_port,enabled,created_at) VALUES(?,?,?,?,?)',(domain,ip,port,int(enabled),now()))
- generate_nginx()
-def import_domains(rows):
- results=[]; seen=set()
- with dbopen() as c:
-  for line,row in rows:
-   domain=(row.get('domain') or '').strip().rstrip('.').lower()
-   ip=(row.get('redirect_ip') or '').strip()
-   raw_port=(row.get('target_port') or '8080').strip()
-   raw_enabled=(row.get('enabled') or 'true').strip().lower()
-   if not valid_domain(domain):
-    results.append({'line':line,'domain':domain or '(empty)','status':'Invalid domain'}); continue
-   if domain in seen:
-    results.append({'line':line,'domain':domain,'status':'Duplicate in CSV'}); continue
-   seen.add(domain)
-   try: ipaddress.IPv4Address(ip)
-   except ValueError:
-    results.append({'line':line,'domain':domain,'status':'Invalid IPv4 address'}); continue
-   try: port=int(raw_port)
-   except ValueError:
-    results.append({'line':line,'domain':domain,'status':'Invalid target port'}); continue
-   if not 1<=port<=65535:
-    results.append({'line':line,'domain':domain,'status':'Invalid target port'}); continue
-   if raw_enabled not in ('1','0','true','false','yes','no','enabled','disabled'):
-    results.append({'line':line,'domain':domain,'status':'Invalid enabled value'}); continue
-   enabled=raw_enabled in ('1','true','yes','enabled')
-   exists=c.execute('SELECT 1 FROM domains WHERE domain=?',(domain,)).fetchone()
-   if exists:
-    results.append({'line':line,'domain':domain,'status':'Already exists'}); continue
-   c.execute('INSERT INTO domains(domain,redirect_ip,target_port,enabled,created_at) VALUES(?,?,?,?,?)',(domain,ip,port,int(enabled),now()))
-   results.append({'line':line,'domain':domain,'status':'Imported'})
- generate_nginx()
- return results
-def delete_domain(i):
- with dbopen() as c: c.execute('DELETE FROM domains WHERE id=?',(i,))
- generate_nginx()
-def log_query(ip,domain,qtype,source,response):
- with dbopen() as c: c.execute('INSERT INTO queries(client_ip,domain,qtype,source,response,created_at) VALUES(?,?,?,?,?,?)',(ip,domain,qtype,source,str(response)[:500],now()))
-def queries(limit=100):
- with dbopen() as c: return [dict(x) for x in c.execute('SELECT * FROM queries ORDER BY id DESC LIMIT ?',(limit,))]
-def stats():
- with dbopen() as c: return {'domains':c.execute('SELECT COUNT(*) FROM domains WHERE enabled=1').fetchone()[0],'queries':c.execute('SELECT COUNT(*) FROM queries').fetchone()[0],'clients':c.execute('SELECT COUNT(DISTINCT client_ip) FROM queries').fetchone()[0]}
+    with connect() as db:
+        db.executescript("""
+        CREATE TABLE IF NOT EXISTS domains (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            domain TEXT NOT NULL UNIQUE COLLATE NOCASE,
+            target_ip TEXT NOT NULL,
+            target_port INTEGER NOT NULL DEFAULT 8000,
+            enabled INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS query_logs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            client_ip TEXT NOT NULL,
+            domain TEXT NOT NULL,
+            qtype TEXT NOT NULL,
+            result TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        """)
+        db.commit()
+
+def valid_domain(value):
+    value = (value or "").strip().rstrip(".").lower()
+    if not value or len(value) > 253 or "/" in value or " " in value:
+        return False
+    labels = value.split(".")
+    return all(
+        1 <= len(label) <= 63
+        and label[0] != "-"
+        and label[-1] != "-"
+        and all(ch.isascii() and (ch.isalnum() or ch == "-") for ch in label)
+        for label in labels
+    )
+
+def valid_target_ip(value):
+    try:
+        ip = ipaddress.ip_address((value or "").strip())
+        return isinstance(ip, ipaddress.IPv4Address) and (ip.is_private or ip.is_loopback)
+    except ValueError:
+        return False
+
+def validate_rule(domain, target_ip, target_port):
+    domain = (domain or "").strip().rstrip(".").lower()
+    target_ip = (target_ip or "").strip()
+    if not valid_domain(domain):
+        raise ValueError("সঠিক Domain লিখুন (যেমন test.home.arpa)।")
+    if not valid_target_ip(target_ip):
+        raise ValueError("Backend IP অবশ্যই Private IPv4 বা 127.0.0.1 হতে হবে।")
+    try:
+        port = int(target_port)
+    except (TypeError, ValueError):
+        raise ValueError("Port অবশ্যই 1 থেকে 65535-এর মধ্যে হতে হবে।")
+    if not 1 <= port <= 65535:
+        raise ValueError("Port অবশ্যই 1 থেকে 65535-এর মধ্যে হতে হবে।")
+    return domain, target_ip, port
+
+def list_domains():
+    with connect() as db:
+        return [dict(row) for row in db.execute("SELECT * FROM domains ORDER BY domain")]
+
+def get_domain(domain):
+    with connect() as db:
+        row = db.execute("SELECT * FROM domains WHERE domain=? COLLATE NOCASE AND enabled=1", (domain.rstrip(".").lower(),)).fetchone()
+        return dict(row) if row else None
+
+def save_domain(domain, target_ip, target_port, enabled=True, row_id=None):
+    domain, target_ip, port = validate_rule(domain, target_ip, target_port)
+    with connect() as db:
+        if row_id:
+            db.execute(
+                "UPDATE domains SET domain=?, target_ip=?, target_port=?, enabled=? WHERE id=?",
+                (domain, target_ip, port, int(bool(enabled)), int(row_id))
+            )
+        else:
+            db.execute(
+                "INSERT INTO domains(domain,target_ip,target_port,enabled,created_at) VALUES(?,?,?,?,?)",
+                (domain, target_ip, port, int(bool(enabled)), now())
+            )
+        db.commit()
+
+def delete_domain(row_id):
+    with connect() as db:
+        db.execute("DELETE FROM domains WHERE id=?", (int(row_id),))
+        db.commit()
+
+def toggle_domain(row_id):
+    with connect() as db:
+        db.execute("UPDATE domains SET enabled=CASE enabled WHEN 1 THEN 0 ELSE 1 END WHERE id=?", (int(row_id),))
+        db.commit()
+
+def log_query(client_ip, domain, qtype, result):
+    with connect() as db:
+        db.execute(
+            "INSERT INTO query_logs(client_ip,domain,qtype,result,created_at) VALUES(?,?,?,?,?)",
+            (client_ip[:64], domain[:253], qtype[:16], result[:100], now())
+        )
+        db.commit()
+
+def recent_queries(limit=100):
+    with connect() as db:
+        return [dict(row) for row in db.execute("SELECT * FROM query_logs ORDER BY id DESC LIMIT ?", (int(limit),))]
+
+def dashboard_stats():
+    with connect() as db:
+        return {
+            "domains": db.execute("SELECT COUNT(*) FROM domains WHERE enabled=1").fetchone()[0],
+            "queries": db.execute("SELECT COUNT(*) FROM query_logs").fetchone()[0],
+            "clients": db.execute("SELECT COUNT(DISTINCT client_ip) FROM query_logs").fetchone()[0],
+        }

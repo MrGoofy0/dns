@@ -1,109 +1,96 @@
 # Custom DNS Control Center
 
-Termux-friendly local lab project: Flask dashboard, SQLite rules, a DNS test resolver, and Nginx reverse proxy.
+A Linux-hosted local DNS server, LAN web dashboard, and plain-HTTP reverse proxy. SSL/HTTPS is intentionally not included.
 
-## Important Android non-root limits
+## What it does
 
-This configuration uses unprivileged ports: dashboard TCP 8080, DNS test UDP 5353, Nginx HTTP 8081 and HTTPS 8443. A typical router DHCP DNS setting expects port 53 and cannot specify 5353. Therefore this rootless Termux setup is **not yet a router-wide DNS server**. Do not configure the router to use this phone as DNS until port 53 is available through a supported setup (for example, a separate Linux host or rooted device).
+- Custom A-record overrides: a configured hostname resolves to this server's LAN IP.
+- HTTP reverse proxy on port 80 routes each hostname to its configured private backend IP and port.
+- Dashboard on port 8000, reachable from localhost and private LAN addresses.
+- Add, enable/disable, and delete domain rules.
+- CSV bulk import and downloadable template.
+- DNS query logs and basic dashboard statistics.
+- Unknown DNS queries are forwarded to Cloudflare (1.1.1.1, 1.0.0.1).
+- DNS listens on both UDP and TCP port 53.
 
-Portless browser URLs require ports 80/443. This non-root setup uses 8081/8443, so URLs include the port. Nginx reverse proxy works on high ports; omitting the port is a separate privileged-port issue.
+## Important requirements
 
-DNS overrides answer custom A records; unmatched requests forward to Cloudflare 1.1.1.1 / 1.0.0.1. DNS query logs are not browsing history. VPN, Android Private DNS, DoH and DoT can bypass this resolver. Tell network users before collecting DNS logs.
+This build targets Debian/Ubuntu Linux on a PC or VPS. It is not designed for unrooted Android Termux.
 
-## Features
+- The host needs a stable private LAN IPv4 address for home-network use.
+- Port 53 (UDP/TCP) and port 80 (TCP) must be available.
+- Configure the router's DHCP DNS setting to the server's LAN IP, then reconnect client devices or renew DHCP.
+- Do not expose the dashboard (8000) or this DNS service to the public Internet.
+- The dashboard has no password by design in this local-LAN build. Anyone on the trusted LAN can manage rules. Use only on a trusted network.
+- This project uses plain HTTP only. Do not enter passwords or sensitive information on these HTTP sites.
+- DNS only works for devices configured to use this DNS server. VPN, Private DNS, DoH/DoT, or other DNS settings may bypass it.
+- This service does not provide public authoritative DNS for Internet users.
 
-- Dashboard protected by an IP/CIDR allowlist (no password login)
-- Add, enable/disable and delete domain rules\n- Bulk import up to 500 domain rules from CSV, with per-row validation and duplicate detection
-- Multiple domains can point to one local IP
-- Per-domain internal web port and generated Nginx virtual hosts
-- SQLite storage, query log and CSV export
-- Custom DNS A records and Cloudflare forwarding
-- Manual start/stop scripts and self-signed TLS helper
+## Install on Debian/Ubuntu
 
-## Install
-
-In Termux:
-
-```bash
-pkg update -y && pkg upgrade -y
-pkg install -y git
-git clone https://github.com/MrGoofy0/dns.git
-cd dns
-bash scripts/setup.sh
-```
-
-## Configure admin access
-
-Find the IP of the device that will open the dashboard (PC/other phone). It is not the server phone's IP. Edit `.env`:
+Clone into the required path:
 
 ```bash
-nano .env
+sudo apt-get update
+sudo apt-get install -y git
+sudo git clone https://github.com/MrGoofy0/dns.git /opt/custom-dns
+cd /opt/custom-dns
+sudo bash scripts/install.sh
 ```
 
-Example values (replace the admin IP with the real client IP):
-
-```ini
-ADMIN_ALLOWED_IPS=192.168.15.20
-SERVER_IP=192.168.15.62
-DEFAULT_DOMAIN=test.home.arpa
-```
-
-Multiple addresses or CIDRs can be comma-separated. Default is localhost-only; remote access returns 403 until configured.
-
-## Start / stop
+Find the server's LAN IPv4 address:
 
 ```bash
-bash scripts/start.sh
+hostname -I
 ```
 
-On the phone open `http://127.0.0.1:8080`. From an allowed LAN device open `http://192.168.15.62:8080` (adjust if phone IP changes).
+Open the dashboard from a device on the same Wi-Fi:
 
-Stop all components:
+```
+http://SERVER-LAN-IP:8000
+```
+
+For example, if the server IP is 192.168.1.20, open http://192.168.1.20:8000.
+
+Allow these ports only from your private LAN in the host firewall/router:
+- TCP 8000: admin dashboard
+- TCP 80: local websites
+- UDP 53 and TCP 53: DNS
+
+After confirming the server is running, set the router's DHCP DNS server to the server LAN IP. Router menu names vary by model.
+
+## Add a domain
+
+Example: an application is listening on 127.0.0.1:8000 on this same Linux server.
+
+In the dashboard add:
+- Domain: `test.home.arpa`
+- Backend IP: `127.0.0.1`
+- Backend port: `8000`
+
+Then open `http://test.home.arpa` without writing `:8000`.
+
+For another device on the LAN, use the backend device's private LAN IP and its app port. The target backend must accept connections from this server.
+
+Use `home.arpa` or another domain you control for private testing. A made-up local DNS record does not register a public domain or make it accessible from the Internet.
+
+## Service management
 
 ```bash
-bash scripts/stop.sh
+sudo systemctl status custom-dns
+sudo systemctl restart custom-dns
+sudo systemctl stop custom-dns
+sudo journalctl -u custom-dns -f
 ```
 
-Manual mode only; no automatic startup is configured.
+## Troubleshooting
 
-## Bulk domain import\n\nOpen the dashboard and use **Bulk Domain Import**. Download the CSV template, fill it in, then upload it. Required columns are `domain` and `redirect_ip`; optional columns are `target_port` (defaults to `8080`) and `enabled` (`true`/`false`, defaults to `true`). Each row is validated independently. Invalid rows, duplicate rows in the file, and domains already in the database are skipped and listed in the import report. The upload is limited to 1 MB and 500 data rows. Import updates the generated Nginx configuration; validate and reload Nginx manually after import.\n\n## Multiple domains and Nginx
+- **Port 53 already in use:** another resolver (often systemd-resolved/dnsmasq) is listening. Identify it with `sudo ss -lntup | grep ':53'`; do not disable system services without understanding the host's DNS setup.
+- **Port 80 already in use:** stop or reconfigure the existing web server, or choose a different host setup. Portless HTTP URLs require port 80.
+- **Domain does not resolve:** confirm the client uses this server as DNS, and check UDP/TCP 53 firewall rules.
+- **Domain resolves but site fails:** verify backend IP/port and that the backend app is running.
+- **Dashboard unavailable:** verify TCP 8000 firewall access and check service logs.
 
-Add `alpha.home.arpa` and `beta.home.arpa` in the dashboard. Set Redirect IP to `192.168.15.62`; set each internal app port (e.g. 5001 and 5002). The dashboard writes `proxy/generated.conf`. Validate and reload Nginx after rule changes:
+## Data
 
-```bash
-nginx -p "$PWD/" -c proxy/nginx.conf -t
-nginx -p "$PWD/" -c proxy/nginx.conf -s reload
-```
-
-Applications should listen on `127.0.0.1` at their configured internal ports.
-
-## DNS test
-
-```bash
-pkg install -y dnsutils
-dig @127.0.0.1 -p 5353 test.home.arpa A
-dig @127.0.0.1 -p 5353 example.org A
-```
-
-Add the test domain in the dashboard first. The second request is forwarded to Cloudflare. Port 5353 cannot normally be entered in a router DHCP DNS field.
-
-## HTTPS test
-
-```bash
-bash scripts/cert.sh test.home.arpa
-```
-
-Nginx endpoints are `http://test.home.arpa:8081` and `https://test.home.arpa:8443`. Configure name resolution on the test client (for example, a temporary hosts-file entry pointing the name to 192.168.15.62). The generated certificate is self-signed; browsers warn until the certificate is explicitly trusted. This helper does not create a publicly trusted CA.
-
-## Troubleshooting and security
-
-- Dashboard 403: set `ADMIN_ALLOWED_IPS` to the admin client's actual IP and restart.
-- Nginx error: inspect `logs/nginx-error.log`; run the config test before reload.
-- DNS port busy: change `DNS_PORT` in `.env` and restart.
-- Phone IP changes: update `SERVER_IP`; configure router DHCP reservation if supported.
-- Android may stop background processes; battery optimization exclusions can help but do not guarantee uptime.
-- Do not expose these services to the public internet. The dashboard has no password by design; keep the IP allowlist narrow. DNS logs can reveal requested domains.
-
-## Not included / needs separate compatibility work
-
-Router-wide DNS on port 53, portless HTTP/HTTPS on 80/443, reliable device discovery through a router DNS proxy, automatic Nginx reload, and trusted CA distribution are not claimed by this rootless starter. Router hardware model is still needed for DHCP/DNS capability checks.
+SQLite database: `data/custom_dns.sqlite3`. Back it up before moving or reinstalling.
