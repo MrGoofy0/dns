@@ -11,7 +11,7 @@ def init_db():
 def valid_domain(s):
  s=s.strip().rstrip('.').lower()
  if not s or len(s)>253 or '/' in s or ' ' in s: return False
- return all(1<=len(x)<=63 and x[0]!='-' and x[-1]!='-' and all(ch.isalnum() or ch=='-' for ch in x) for x in s.split('.'))
+ return all(1<=len(x)<=63 and x[0]!='-' and x[-1]!='-' and all(ch.isascii() and (ch.isalnum() or ch=='-') for ch in x) for x in s.split('.'))
 def allowed_client(ip):
  try:
   a=ipaddress.ip_address(ip); return any(a in ipaddress.ip_network(x,strict=False) for x in ADMIN_ALLOWED_IPS)
@@ -29,8 +29,8 @@ def generate_nginx():
    out += [' location / {',f'  proxy_pass http://127.0.0.1:{port};','  proxy_set_header Host $host;','  proxy_set_header X-Real-IP $remote_addr;','  proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;','  proxy_set_header X-Forwarded-Proto $scheme;',' }','}']
  NGINX_GENERATED.write_text('\n'.join(out)+'\n',encoding='utf-8')
 def save_domain(domain,ip,port=8080,enabled=True,row_id=None):
- domain=domain.strip().rstrip('.').lower(); ipaddress.ip_address(ip)
- if not valid_domain(domain): raise ValueError('Invalid domain name')
+ domain=domain.strip().rstrip('.').lower(); ipaddress.IPv4Address(ip)
+ if not valid_domain(domain): raise ValueError('Invalid domain name (ASCII hostname required)')
  port=int(port)
  if not 1<=port<=65535: raise ValueError('Invalid target port')
  with dbopen() as c:
